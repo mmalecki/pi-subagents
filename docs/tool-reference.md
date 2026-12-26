@@ -237,8 +237,6 @@ subagent_stop({ ids: ["1a2b3c4d"], drain: true })
 
 Blocks until runs finish. A finished background run wakes the session anyway, so wait only when this turn needs the result. Scripts cannot call it.
 
-While a codemode session leaves the other subagent tools out of its requests, the description ends with: `Scripts call subagent_status({id}), subagent_stop({ids}), subagent_workflow (workflow scripts) and the other subagent_* tools; describeTool(name) shows a tool's fields, searchTools finds one by task ("schedule").` With workflow scripts disabled, `subagent_workflow (workflow scripts)` is left out.
-
 ```ts
 subagent_wait({ id: "1a2b3c4d" })
 subagent_wait({ all: true })

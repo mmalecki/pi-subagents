@@ -89,13 +89,12 @@ export function scriptOnlyTools(declared: readonly string[]): string[] {
 	return declared.filter((name) => name !== "subagent" && name !== "subagent_wait" && SUBAGENT_TOOL_NAMES.has(name));
 }
 
-/** How every version of the hint ends; a declared `subagent_wait` ending with it shows the session left the other tools out. */
-export const SCRIPT_ONLY_HINT_END = "describeTool(name) shows a tool's fields, searchTools finds one by task (\"schedule\").";
+const SCRIPT_ONLY_HINT = "Other subagent_* tools are available through codemode.";
 
-/** Ends `subagent_wait`'s description while the other tools are left out, so the model knows how to reach them. */
-function scriptOnlyHint(hidden: readonly string[]): string {
-	const workflow = hidden.includes("subagent_workflow") ? ", subagent_workflow (workflow scripts)" : "";
-	return `Scripts call subagent_status({id}), subagent_stop({ids})${workflow} and the other subagent_* tools; ${SCRIPT_ONLY_HINT_END}`;
+/** Older sessions recorded the same ending with or without workflow scripts. */
+export function hasScriptOnlyHint(description: string): boolean {
+	return description.endsWith(SCRIPT_ONLY_HINT)
+		|| description.endsWith(`describeTool(name) shows a tool's fields, searchTools finds one by task ("schedule").`);
 }
 
 /**
@@ -106,20 +105,22 @@ function scriptOnlyHint(hidden: readonly string[]): string {
  * choice its transcript shows. Without codemode declared, nothing is left out, since nothing else
  * could reach them.
  */
-export function scriptOnlyLoadout(pi: ExtensionAPI): NonNullable<Front["prepareLoadout"]> {
+export function scriptOnlyLoadout(pi: ExtensionAPI, pinToolDeclarations = true): NonNullable<Front["prepareLoadout"]> {
 	// Unset until this runtime's first run; until then the choice follows codemode. Pi runs
 	// before_agent_start before it applies the run's loadout, so the run's first request uses the choice.
 	let codemodeAtStart: boolean | undefined;
+	let recordedWait: string | undefined;
 	pi.on("before_agent_start", (_event, ctx) => {
 		if (codemodeAtStart !== undefined) return;
 		const wait = getCurrentTools(ctx.sessionManager.buildSessionProjection().messages).find((tool) => tool.name === "subagent_wait");
-		codemodeAtStart = wait ? wait.description.endsWith(SCRIPT_ONLY_HINT_END) : pi.getActiveTools().includes("codemode");
+		if (pinToolDeclarations) recordedWait = wait?.description;
+		codemodeAtStart = wait ? hasScriptOnlyHint(wait.description) : pi.getActiveTools().includes("codemode");
 	});
 	return (loadout) => {
 		const hidden = codemodeAtStart === false ? [] : scriptOnlyTools(loadout.declared.map((tool) => tool.name));
 		if (hidden.length === 0) return undefined;
 		const wait = loadout.declared.find((tool) => tool.name === "subagent_wait");
-		return { hiddenDeclarations: hidden, ...(wait ? { descriptions: { subagent_wait: `${wait.description} ${scriptOnlyHint(hidden)}` } } : {}) };
+		return { hiddenDeclarations: hidden, ...(wait ? { descriptions: { subagent_wait: recordedWait ?? `${wait.description} ${SCRIPT_ONLY_HINT}` } } : {}) };
 	};
 }
 
