@@ -322,7 +322,7 @@ describe("a session with codemode active", () => {
 	const script = `const group = await describeNamespace("subagents");
 return [group.tools.join(","), await tools.subagent_agents({}), await tools.subagent_status({}), await tools.subagent_schedule({ op: "list" })].join("\\n---\\n");`;
 	const waitDescription = (messages: Message[]) => getCurrentTools(messages).find((tool) => tool.name === "subagent_wait")!.description;
-	const HINT = /Scripts call subagent_status\(\{id\}\), subagent_stop\(\{ids\}\)/;
+	const HINT = /Other subagent_\* tools are available through codemode\.$/;
 
 	it("declares subagent and subagent_wait of the nine, and lets scripts call management and rare tools without declaring tool_search", { timeout: 60_000 }, async () => {
 		const { requests, results } = await runSession({
@@ -428,17 +428,23 @@ return [group.tools.join(","), await tools.subagent_agents({}), await tools.suba
 		assert.ok(declaresNone(onAgain!) && onAgain!.includes("codemode"), onAgain!.join(", "));
 	});
 
-	it("leaves subagent_workflow out of the hint when workflow scripts are disabled", { timeout: 60_000 }, async () => {
-		const { requests } = await runSession({
-			config: { disabledFeatures: ["workflow-scripts"] },
-			tools: ["+codemode"],
-			extensions: [createToolSearchExtension(), createCodemodeExtension({ models: false })],
-			steps: [],
+	it("keeps the previous codemode hint and hidden tools on resume", { timeout: 60_000 }, async () => {
+		const start = (sessionManager: SessionManager, pinToolDeclarations?: boolean) => runSession({
+			config: { pinToolDeclarations }, sessionManager, tools: ["+codemode"], extensions: [createCodemodeExtension({ models: false })], steps: [],
 		});
-		const hint = waitDescription(requests[0]!);
-		assert.match(hint, HINT);
-		assert.doesNotMatch(hint, /subagent_workflow/);
-		assert.match(hint, /searchTools finds one by task \("schedule"\)\.$/);
+		const first = await start(SessionManager.inMemory(cwd));
+		const entries = structuredClone(first.sessionManager.getEntries());
+		const entry = entries.find((item) => item.type === "message" && item.message.role === "system");
+		assert.ok(entry?.type === "message" && entry.message.role === "system");
+		const wait = entry.message.toolsAdded!.find((tool) => tool.name === "subagent_wait")!;
+		wait.description = wait.description.replace(HINT, `Scripts call subagent_status({id}), subagent_stop({ids}) and the other subagent_* tools; describeTool(name) shows a tool's fields, searchTools finds one by task ("schedule").`);
+		const resume = () => SessionManager.inMemory(cwd, undefined, structuredClone(entries));
+		const resumed = await start(resume());
+		assert.equal(waitDescription(resumed.requests[0]!), wait.description);
+		assert.ok(declaresNone(declared(resumed.requests[0]!)));
+		const refreshed = await start(resume(), false);
+		assert.match(waitDescription(refreshed.requests[0]!), HINT);
+		assert.ok(declaresNone(declared(refreshed.requests[0]!)));
 	});
 
 	it("declares the nine and turns tool_search on when codemode is off, with subagent_wait's own description", { timeout: 60_000 }, async () => {
